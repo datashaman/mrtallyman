@@ -1,5 +1,5 @@
 flask
-flask-menu
+flask-menu>=1
 gunicorn
 pymysql
 pymysql[rsa]
