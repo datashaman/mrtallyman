@@ -1,0 +1,1 @@
+45 23 * * * mrtallyman cd "$HOME/mrtallyman" && "$HOME/.virtualenvs/mrtallyman/bin/python" -m mrtallyman.maintenance
