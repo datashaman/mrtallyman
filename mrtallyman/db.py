@@ -2,6 +2,7 @@ import pymysql
 import os
 import slack
 
+from .backup import verified_backup
 from .decorators import memoize
 from .utilities import get_reward_emojis, team_log
 from .slack import get_bot_by_token, post_message
@@ -315,27 +316,20 @@ def delete_team_table(team_id, channel):
     team_log(team_id, "Table %s deleted" % table_name, channel)
 
 
-def migrate_golden_rewards():
-    def add_column(sql):
-        try:
-            cursor.execute(sql)
-        except pymysql.MySQLError as exc:
-            # Another worker may have added the column during startup.
-            if exc.args[0] != 1060:
-                raise
-
+def migrate_golden_rewards(always_backup=False):
+    changes = []
     with db_cursor() as cursor:
         cursor.execute("SHOW COLUMNS FROM team_config")
         columns = {row["Field"] for row in cursor.fetchall()}
         if "golden_threshold" not in columns:
-            add_column("ALTER TABLE team_config ADD golden_threshold INT")
+            changes.append("ALTER TABLE team_config ADD golden_threshold INT")
         if "golden_emoji" not in columns:
-            add_column(
+            changes.append(
                 "ALTER TABLE team_config ADD golden_emoji VARCHAR(255) DEFAULT 'star'"
             )
 
         if "bonus_emojis" not in columns:
-            add_column(
+            changes.append(
                 "ALTER TABLE team_config ADD bonus_emojis VARCHAR(255) DEFAULT ''"
             )
 
@@ -357,9 +351,21 @@ def migrate_golden_rewards():
         for name, fields in tables.items():
             table = name.replace("`", "``")
             for field in sorted(counters - fields):
-                add_column(
+                changes.append(
                     f"ALTER TABLE `{table}` ADD `{field}` INT NOT NULL DEFAULT 0"
                 )
+
+        if changes or always_backup:
+            verified_backup(cursor)
+        if changes:
+            cursor.execute("SET SESSION lock_wait_timeout = 30")
+        for sql in changes:
+            try:
+                cursor.execute(sql)
+            except pymysql.MySQLError as exc:
+                # Another worker may have added the column during startup.
+                if exc.args[0] != 1060:
+                    raise
 
 
 def init_db(app):
@@ -380,6 +386,14 @@ def init_db(app):
     )
 
 
+def approved_reset(team_id, interval):
+    approvals = os.environ.get("APPROVED_SCORE_RESETS", "").split()
+    return (
+        interval in ("daily", "weekly", "monthly", "quarterly", "yearly")
+        and f"{team_id}:{interval}" in approvals
+    )
+
+
 def reset_all_team_scores(reset_interval):
     with db_cursor() as cursor:
         sql = "SELECT `id` FROM `team_config` WHERE `reset_interval` = %s"
@@ -388,7 +402,10 @@ def reset_all_team_scores(reset_interval):
         team_ids = [team["id"] for team in teams]
 
     for team_id in team_ids:
-        reset_team_scores(team_id)
+        if approved_reset(team_id, reset_interval):
+            reset_team_scores(team_id)
+        else:
+            print(f"Scheduled reset {team_id}:{reset_interval} is paused")
 
 
 def reset_team_scores(team_id):

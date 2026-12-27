@@ -26,7 +26,7 @@ def golden(app):
     update_team_config("TEAM", **{key: original[key] for key in settings})
 
 
-def test_conversion_and_reset(golden, create_team_user, requests_mock):
+def test_conversion_and_reset(golden, create_team_user, requests_mock, monkeypatch):
     messages = requests_mock.post(
         "https://slack.com/api/chat.postMessage", json={"ok": True}
     )
@@ -54,6 +54,11 @@ def test_conversion_and_reset(golden, create_team_user, requests_mock):
     user = get_team_user("TEAM", "USER")
     assert user["rewards_given_today"] == 0
     assert user["rewards_given"] == 4
+    for approvals in ("", "OTHER:monthly TEAM:weekly"):
+        monkeypatch.setenv("APPROVED_SCORE_RESETS", approvals)
+        reset_all_team_scores("monthly")
+        assert get_team_user("TEAM", "USER")["rewards_given"] == 4
+    monkeypatch.setenv("APPROVED_SCORE_RESETS", "TEAM:monthly")
     reset_all_team_scores("monthly")
     user = get_team_user("TEAM", "USER")
     assert user["rewards_given"] == 0

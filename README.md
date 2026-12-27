@@ -82,3 +82,40 @@ All of the above app mentions can also be used in a private channel with the bot
 If you are an admin in the workspace or your username is in the comma-separated environment variable _ADMINS_, you can privately message the bot to reset the leaderboards:
 
     reset!
+
+## Backups and scheduled resets
+
+Run `python -m mrtallyman.maintenance` from the application directory as the
+service account to make a verified backup and list active reset intervals.
+Add `--migrate` to apply pending schema changes after verification. Deployment
+runs this command with `--migrate`. Flask startup also requires a verified
+backup before it alters existing tables.
+
+The deployment script installs a daily backup at 23:45 server time in
+`/etc/cron.d/mrtallyman-backup`. Check cron mail for failures. If installing
+manually, use the account, working directory and Python environment of the
+running service. Verify the paths before deploying since the legacy service
+and reset cron examples use `marlinf` and the deploy script uses `mrtallyman`.
+
+The host needs MySQL's `mysql` and `mysqldump` clients. Reserve
+`<MYSQL_DATABASE>_restore_check` on the same server. The app account needs
+permission to create, populate, read and drop that separate database.
+Deployment provisions this on local MySQL at port 3306. Provision it separately
+for a remote server. Allow space for two dumps and the restored database.
+Each run restores the dump, dumps the restored database again and compares
+the files. An existing check database blocks verification. Confirm no job
+is running and inspect its contents before removing a leftover check database.
+
+Verified dumps are private SQL files under `~/mrtallyman-backups/<MYSQL_DATABASE>/`.
+Backups older than 30 days expire only after a successful verification.
+They contain Slack credentials. Keep an encrypted copy off the host to protect
+against disk loss. To recover, stop writes and scheduled tasks, restore into
+a new empty database with `mysql NEW_DATABASE < /path/to/backup.sql`, check
+the team settings and scores, then point the app at the recovered database.
+Keep the original database until recovery is confirmed.
+
+Scheduled score resets are paused by default. Review the team IDs and intervals
+printed by the backup command. To approve specific schedules, set for example
+`APPROVED_SCORE_RESETS="T123:monthly T456:weekly"` in the reset job's `.env`.
+Changing an interval requires a matching approval. Remove a pair to pause it.
+This does not disable admin `reset!` messages or daily quota resets.
